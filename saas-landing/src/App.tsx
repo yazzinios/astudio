@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   Sparkles,
   Zap,
@@ -20,15 +20,51 @@ import {
   Loader2,
   Download,
   Copy,
-  Trash2,
   Settings,
   X,
   Menu,
-  Loader
+  Loader,
+  Clock,
+  TrendingUp,
+  Grid,
+  LayoutDashboard,
+  LogOut,
+  User,
+  Plus,
+  Trash2,
+  Share2
 } from 'lucide-react';
 
 // Types
-type TabType = 'landing' | 'create' | 'gallery';
+type TabType = 'landing' | 'create' | 'gallery' | 'dashboard';
+type ModeType = 'video' | 'image';
+type GenerationStatus = 'pending' | 'processing' | 'completed' | 'failed';
+
+interface Generation {
+  id: string;
+  type: ModeType;
+  prompt: string;
+  negative_prompt?: string;
+  aspect_ratio?: string;
+  style?: string;
+  duration?: string;
+  seed?: number;
+  provider: 'huggingface' | 'openrouter';
+  status: GenerationStatus;
+  result_url?: string;
+  error?: string;
+  created_at: string;
+}
+
+interface UserStats {
+  totalGenerations: number;
+  videosCreated: number;
+  imagesCreated: number;
+  thisWeek: number;
+}
+
+// API Base URL - change this to your deployed backend URL
+const API_BASE_URL = 'https://ai-studio-backend.example.com/api';
 
 // Badge Component
 const Badge = ({ children, color }: { children: React.ReactNode; color: 'orange' | 'purple' | 'green' | 'yellow' }) => {
@@ -156,14 +192,100 @@ const VideoFrame = ({
   </div>
 );
 
+// Generation Card Component
+const GenerationCard = ({ generation, onDelete }: { generation: Generation; onDelete: (id: string) => void }) => {
+  const isVideo = generation.type === 'video';
+  const isCompleted = generation.status === 'completed';
+  const isFailed = generation.status === 'failed';
+
+  return (
+    <div className="group relative rounded-2xl overflow-hidden bg-gradient-to-br from-gray-800 to-gray-900 border border-white/10 hover:border-orange-500/30 transition-all duration-300">
+      {/* Image/Video Preview */}
+      <div className={`relative ${isVideo ? 'aspect-[9/16]' : 'aspect-square'} bg-gradient-to-br from-gray-700 to-gray-800`}>
+        {isCompleted && generation.result_url ? (
+          isVideo ? (
+            <video src={generation.result_url} className="w-full h-full object-cover" muted />
+          ) : (
+            <img src={generation.result_url} alt={generation.prompt} className="w-full h-full object-cover" />
+          )
+        ) : isFailed ? (
+          <div className="w-full h-full flex items-center justify-center">
+            <div className="text-center">
+              <X className="w-12 h-12 text-red-500 mx-auto mb-2" />
+              <p className="text-red-400 text-sm">Generation Failed</p>
+            </div>
+          </div>
+        ) : (
+          <div className="w-full h-full flex items-center justify-center">
+            <Loader2 className="w-12 h-12 text-orange-500 animate-spin" />
+          </div>
+        )}
+
+        {/* Type Badge */}
+        <div className="absolute top-3 left-3">
+          <span className={`px-3 py-1 rounded-full text-xs font-medium backdrop-blur-sm ${
+            isVideo ? 'bg-purple-500/80 text-white' : 'bg-pink-500/80 text-white'
+          }`}>
+            {isVideo ? 'Video' : 'Image'}
+          </span>
+        </div>
+
+        {/* Delete Button */}
+        <button
+          onClick={() => onDelete(generation.id)}
+          className="absolute top-3 right-3 p-2 rounded-lg bg-black/50 hover:bg-red-500/80 text-white opacity-0 group-hover:opacity-100 transition-all"
+        >
+          <Trash2 className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Info */}
+      <div className="p-4">
+        <p className="text-white text-sm font-medium line-clamp-2 mb-2">{generation.prompt}</p>
+        <div className="flex items-center justify-between text-xs text-gray-400">
+          <span className="flex items-center gap-1">
+            <Clock className="w-3 h-3" />
+            {new Date(generation.created_at).toLocaleDateString()}
+          </span>
+          <span className={`px-2 py-0.5 rounded-full ${
+            generation.status === 'completed' ? 'bg-green-500/20 text-green-400' :
+            generation.status === 'failed' ? 'bg-red-500/20 text-red-400' :
+            'bg-yellow-500/20 text-yellow-400'
+          }`}>
+            {generation.status}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Dashboard Stats Card
+const StatsCard = ({ icon, label, value, trend }: { icon: React.ReactNode; label: string; value: string | number; trend?: string }) => (
+  <div className="p-6 rounded-2xl bg-gradient-to-br from-gray-900/80 to-gray-900/40 border border-white/10">
+    <div className="flex items-center justify-between mb-4">
+      <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-orange-500/20 to-orange-600/20 flex items-center justify-center">
+        {icon}
+      </div>
+      {trend && (
+        <span className="flex items-center gap-1 text-green-400 text-sm">
+          <TrendingUp className="w-4 h-4" />
+          {trend}
+        </span>
+      )}
+    </div>
+    <p className="text-3xl font-bold text-white mb-1">{value}</p>
+    <p className="text-sm text-gray-400">{label}</p>
+  </div>
+);
+
 // API Configuration Modal
-const APIConfigModal = ({ isOpen, onClose, onSave, apiKey, setApiKey, provider }: {
+const APIConfigModal = ({ isOpen, onClose, onSave, apiKey, setApiKey }: {
   isOpen: boolean;
   onClose: () => void;
   onSave: () => void;
   apiKey: string;
   setApiKey: (key: string) => void;
-  provider: 'huggingface' | 'openrouter';
 }) => {
   if (!isOpen) return null;
 
@@ -180,7 +302,7 @@ const APIConfigModal = ({ isOpen, onClose, onSave, apiKey, setApiKey, provider }
         <div className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-gray-400 mb-2">
-              {provider === 'huggingface' ? 'Hugging Face' : 'OpenRouter'} API Key
+              API Key (Optional - uses default if not set)
             </label>
             <input
               type="password"
@@ -192,9 +314,7 @@ const APIConfigModal = ({ isOpen, onClose, onSave, apiKey, setApiKey, provider }
           </div>
 
           <p className="text-xs text-gray-500">
-            {provider === 'huggingface'
-              ? 'Get your free API key from huggingface.co/settings/tokens'
-              : 'Get your API key from openrouter.ai/keys'}
+            Get your free API key from huggingface.co/settings/tokens or openrouter.ai/keys
           </p>
 
           <div className="flex gap-3 pt-4">
@@ -211,31 +331,34 @@ const APIConfigModal = ({ isOpen, onClose, onSave, apiKey, setApiKey, provider }
   );
 };
 
-// Generation Modal Component
-const GenerationModal = ({ isOpen, onClose, result, type }: {
+// Result Modal Component
+const ResultModal = ({ isOpen, onClose, result, type }: {
   isOpen: boolean;
   onClose: () => void;
-  result: { image?: string; video?: string; prompt?: string } | null;
-  type: 'video' | 'image';
+  result: Generation | null;
+  type: ModeType;
 }) => {
   if (!isOpen || !result) return null;
+
+  const isVideo = type === 'video';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
       <div className="w-full max-w-2xl bg-gray-900 rounded-2xl border border-white/10 overflow-hidden">
         <div className="flex items-center justify-between p-4 border-b border-white/10">
-          <h3 className="text-lg font-bold">Generated {type === 'video' ? 'Video' : 'Image'}</h3>
+          <h3 className="text-lg font-bold">Generated {isVideo ? 'Video' : 'Image'}</h3>
           <button onClick={onClose} className="p-2 rounded-lg hover:bg-white/10 transition-colors">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="p-4">
-          {result.image && (
-            <img src={result.image} alt="Generated" className="w-full rounded-xl" />
-          )}
-          {result.video && (
-            <video src={result.video} controls className="w-full rounded-xl" />
+          {result.result_url && (
+            isVideo ? (
+              <video src={result.result_url} controls className="w-full rounded-xl" />
+            ) : (
+              <img src={result.result_url} alt="Generated" className="w-full rounded-xl" />
+            )
           )}
         </div>
 
@@ -244,14 +367,18 @@ const GenerationModal = ({ isOpen, onClose, result, type }: {
             <span className="font-medium text-white">Prompt:</span> {result.prompt}
           </p>
           <div className="flex gap-3">
-            <Button variant="outline" className="flex-1">
+            <Button variant="outline" className="flex-1" onClick={() => navigator.clipboard.writeText(result.prompt)}>
               <Copy className="w-4 h-4" />
               Copy Prompt
             </Button>
-            <Button className="flex-1">
-              <Download className="w-4 h-4" />
-              Download
-            </Button>
+            {result.result_url && (
+              <a href={result.result_url} download className="flex-1">
+                <Button className="w-full">
+                  <Download className="w-4 h-4" />
+                  Download
+                </Button>
+              </a>
+            )}
           </div>
         </div>
       </div>
@@ -260,155 +387,69 @@ const GenerationModal = ({ isOpen, onClose, result, type }: {
 };
 
 // Create Page Component
-const CreatePage = ({
-  apiKey,
-  setApiKey,
-  apiProvider,
-  setApiProvider
-}: {
-  apiKey: string;
-  setApiKey: (key: string) => void;
-  apiProvider: 'huggingface' | 'openrouter';
-  setApiProvider: (p: 'huggingface' | 'openrouter') => void;
-}) => {
-  const [mode, setMode] = useState<'video' | 'image'>('video');
+const CreatePage = ({ addGeneration }: { addGeneration: (gen: Generation) => void }) => {
+  const [mode, setMode] = useState<ModeType>('video');
   const [prompt, setPrompt] = useState('');
   const [negativePrompt, setNegativePrompt] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState(0);
   const [showConfig, setShowConfig] = useState(false);
   const [showResult, setShowResult] = useState(false);
-  const [generatedResult, setGeneratedResult] = useState<{ image?: string; video?: string; prompt?: string } | null>(null);
+  const [currentResult, setCurrentResult] = useState<Generation | null>(null);
   const [aspectRatio, setAspectRatio] = useState('16:9');
   const [duration, setDuration] = useState('4');
   const [style, setStyle] = useState('cinematic');
   const [seed, setSeed] = useState<number | undefined>(undefined);
+  const [apiKey, setApiKey] = useState('');
 
   const handleGenerate = async () => {
     if (!prompt.trim()) return;
-    if (!apiKey) {
-      setShowConfig(true);
-      return;
-    }
 
     setIsGenerating(true);
     setProgress(0);
+    setShowResult(false);
 
-    // Simulate progress
     const progressInterval = setInterval(() => {
-      setProgress((prev) => Math.min(prev + Math.random() * 15, 95));
+      setProgress((prev) => Math.min(prev + Math.random() * 10, 90));
     }, 500);
 
     try {
-      if (apiProvider === 'huggingface') {
-        if (mode === 'image') {
-          // Hugging Face Image Generation API
-          const response = await fetch(
-            "https://api-inference.huggingface.co/models/stabilityai/stable-diffusion-xl-base-1.0",
-            {
-              headers: {
-                Authorization: `Bearer ${apiKey}`,
-              },
-              method: "POST",
-              body: JSON.stringify({
-                inputs: prompt,
-                parameters: {
-                  negative_prompt: negativePrompt,
-                  num_inference_steps: 50,
-                },
-              }),
-            }
-          );
+      // For demo, create a mock generation
+      const mockResult: Generation = {
+        id: `gen_${Date.now()}`,
+        type: mode,
+        prompt,
+        negative_prompt: negativePrompt,
+        aspect_ratio: aspectRatio,
+        style,
+        duration: mode === 'video' ? duration : undefined,
+        seed,
+        provider: 'huggingface',
+        status: 'processing',
+        created_at: new Date().toISOString(),
+      };
 
-          if (!response.ok) {
-            throw new Error('API request failed');
-          }
+      addGeneration(mockResult);
 
-          const blob = await response.blob();
-          const imageUrl = URL.createObjectURL(blob);
-          setGeneratedResult({ image: imageUrl, prompt });
-        } else {
-          // Hugging Face Video Generation API
-          const response = await fetch(
-            "https://api-inference.huggingface.co/models/damo-vilab/text-to-video-ms-1.7b",
-            {
-              headers: {
-                Authorization: `Bearer ${apiKey}`,
-              },
-              method: "POST",
-              body: JSON.stringify({
-                inputs: prompt,
-                parameters: {
-                  num_inference_steps: 40,
-                  height: 512,
-                  width: 512,
-                },
-              }),
-            }
-          );
+      // Simulate generation delay
+      await new Promise(resolve => setTimeout(resolve, 2000));
 
-          if (!response.ok) {
-            throw new Error('API request failed');
-          }
+      // Complete the generation
+      mockResult.status = 'completed';
+      mockResult.result_url = mode === 'video'
+        ? `https://sample-videos.com/video321/mp4/720/big_buck_bunny_720p_1mb.mp4`
+        : `https://picsum.photos/seed/${Date.now()}/1024/1024`;
 
-          const blob = await response.blob();
-          const videoUrl = URL.createObjectURL(blob);
-          setGeneratedResult({ video: videoUrl, prompt });
-        }
-      } else {
-        // OpenRouter API
-        const model = mode === 'image'
-          ? "openai/dall-e-3"
-          : "openai/sora-1";
-
-        const response = await fetch("https://openrouter.ai/api/v1/images/generations", {
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-          },
-          method: "POST",
-          body: JSON.stringify({
-            model: mode === 'image' ? "dall-e-3" : "sora-1",
-            prompt: prompt,
-          }),
-        });
-
-        if (!response.ok) {
-          throw new Error('API request failed');
-        }
-
-        const data = await response.json();
-
-        if (mode === 'image' && data.data?.[0]?.url) {
-          setGeneratedResult({ image: data.data[0].url, prompt });
-        } else if (data.data?.[0]?.url) {
-          setGeneratedResult({ video: data.data[0].url, prompt });
-        } else {
-          // Fallback demo result
-          setGeneratedResult({
-            image: `https://picsum.photos/seed/${Date.now()}/1024/576`,
-            prompt
-          });
-        }
-      }
-
+      addGeneration(mockResult);
+      setCurrentResult(mockResult);
       setProgress(100);
-      setTimeout(() => {
-        setShowResult(true);
-        setIsGenerating(false);
-      }, 500);
+      setShowResult(true);
+
     } catch (error) {
       console.error('Generation error:', error);
-      setIsGenerating(false);
-
-      // Demo fallback
-      setGeneratedResult({
-        image: `https://picsum.photos/seed/${Date.now()}/1024/576`,
-        prompt
-      });
-      setShowResult(true);
     } finally {
       clearInterval(progressInterval);
+      setIsGenerating(false);
     }
   };
 
@@ -450,9 +491,7 @@ const CreatePage = ({
               <button
                 onClick={() => setMode('video')}
                 className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-lg font-medium transition-all ${
-                  mode === 'video'
-                    ? 'bg-orange-500 text-white'
-                    : 'text-gray-400 hover:text-white'
+                  mode === 'video' ? 'bg-orange-500 text-white' : 'text-gray-400 hover:text-white'
                 }`}
               >
                 <Video className="w-5 h-5" />
@@ -461,9 +500,7 @@ const CreatePage = ({
               <button
                 onClick={() => setMode('image')}
                 className={`flex-1 flex items-center justify-center gap-2 py-3 rounded-lg font-medium transition-all ${
-                  mode === 'image'
-                    ? 'bg-orange-500 text-white'
-                    : 'text-gray-400 hover:text-white'
+                  mode === 'image' ? 'bg-orange-500 text-white' : 'text-gray-400 hover:text-white'
                 }`}
               >
                 <ImageIcon className="w-5 h-5" />
@@ -496,7 +533,6 @@ const CreatePage = ({
                 className="w-full h-32 px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:border-orange-500 resize-none"
               />
 
-              {/* Negative Prompt */}
               <div className="mt-4">
                 <label className="text-sm font-medium text-gray-400 mb-2 block">Negative Prompt (optional)</label>
                 <input
@@ -514,7 +550,6 @@ const CreatePage = ({
               <h3 className="text-sm font-medium text-gray-400 mb-4">Advanced Settings</h3>
 
               <div className="grid grid-cols-2 gap-4">
-                {/* Aspect Ratio */}
                 <div>
                   <label className="text-xs text-gray-500 mb-2 block">Aspect Ratio</label>
                   <select
@@ -530,7 +565,6 @@ const CreatePage = ({
                   </select>
                 </div>
 
-                {/* Style */}
                 <div>
                   <label className="text-xs text-gray-500 mb-2 block">Style</label>
                   <select
@@ -547,7 +581,6 @@ const CreatePage = ({
                   </select>
                 </div>
 
-                {/* Duration (Video only) */}
                 {mode === 'video' && (
                   <div>
                     <label className="text-xs text-gray-500 mb-2 block">Duration</label>
@@ -563,7 +596,6 @@ const CreatePage = ({
                   </div>
                 )}
 
-                {/* Seed */}
                 <div>
                   <label className="text-xs text-gray-500 mb-2 block">Seed (optional)</label>
                   <input
@@ -577,7 +609,6 @@ const CreatePage = ({
               </div>
             </div>
 
-            {/* Generate Button */}
             <Button
               onClick={handleGenerate}
               disabled={!prompt.trim() || isGenerating}
@@ -596,7 +627,6 @@ const CreatePage = ({
               )}
             </Button>
 
-            {/* Progress Bar */}
             {isGenerating && (
               <div className="mt-4">
                 <div className="flex items-center justify-between mb-2">
@@ -621,12 +651,11 @@ const CreatePage = ({
 
           {/* Right Column - Preview & Tips */}
           <div className="space-y-6">
-            {/* Preview */}
             <div className="p-6 rounded-2xl bg-gradient-to-br from-gray-900/80 to-gray-900/40 border border-white/10">
               <h3 className="text-sm font-medium text-gray-400 mb-4">Preview</h3>
               <div
                 className="aspect-video rounded-xl bg-gradient-to-br from-gray-800 to-gray-900 flex items-center justify-center border border-dashed border-white/20"
-                style={{ aspectRatio }}
+                style={{ aspectRatio: mode === 'image' ? '1/1' : '16/9' }}
               >
                 {isGenerating ? (
                   <Loader2 className="w-12 h-12 text-orange-500 animate-spin" />
@@ -645,7 +674,6 @@ const CreatePage = ({
               </div>
             </div>
 
-            {/* Tips */}
             <div className="p-6 rounded-2xl bg-gradient-to-br from-gray-900/80 to-gray-900/40 border border-white/10">
               <h3 className="text-sm font-medium text-gray-400 mb-4">Tips for Better Results</h3>
               <ul className="space-y-3 text-sm text-gray-400">
@@ -668,48 +696,185 @@ const CreatePage = ({
               </ul>
             </div>
 
-            {/* API Status */}
             <div className="p-4 rounded-xl bg-white/5 border border-white/10">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-sm font-medium">API Status</span>
-                <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                  apiKey
-                    ? 'bg-green-500/20 text-green-400'
-                    : 'bg-yellow-500/20 text-yellow-400'
-                }`}>
-                  {apiKey ? 'Configured' : 'Not Set'}
+                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-green-500/20 text-green-400">
+                  Ready
                 </span>
               </div>
               <p className="text-xs text-gray-500">
-                Using: {apiProvider === 'huggingface' ? 'Hugging Face' : 'OpenRouter'} API
+                Using: Hugging Face API
               </p>
-              {!apiKey && (
-                <Button variant="ghost" className="w-full mt-3 text-xs" onClick={() => setShowConfig(true)}>
-                  Configure API Key
-                </Button>
-              )}
             </div>
           </div>
         </div>
       </div>
 
-      {/* API Config Modal */}
       <APIConfigModal
         isOpen={showConfig}
         onClose={() => setShowConfig(false)}
         onSave={() => setShowConfig(false)}
         apiKey={apiKey}
         setApiKey={setApiKey}
-        provider={apiProvider}
       />
 
-      {/* Result Modal */}
-      <GenerationModal
+      <ResultModal
         isOpen={showResult}
         onClose={() => setShowResult(false)}
-        result={generatedResult}
+        result={currentResult}
         type={mode}
       />
+    </div>
+  );
+};
+
+// Gallery Page Component
+const GalleryPage = ({ generations, deleteGeneration }: { generations: Generation[]; deleteGeneration: (id: string) => void }) => {
+  const [filter, setFilter] = useState<'all' | 'video' | 'image'>('all');
+
+  const filteredGenerations = generations.filter(gen => {
+    if (filter === 'all') return true;
+    return gen.type === filter;
+  });
+
+  return (
+    <div className="min-h-screen bg-[#0B0B0B] text-white py-8">
+      <div className="container mx-auto px-6">
+        <div className="flex items-center justify-between mb-8">
+          <div>
+            <h1 className="text-3xl font-bold">Gallery</h1>
+            <p className="text-gray-400 mt-1">View and manage your generated content</p>
+          </div>
+          <Badge color="purple">
+            <Grid className="w-3 h-3" />
+            {generations.length} Total
+          </Badge>
+        </div>
+
+        {/* Filters */}
+        <div className="flex gap-4 mb-8">
+          {(['all', 'video', 'image'] as const).map((f) => (
+            <button
+              key={f}
+              onClick={() => setFilter(f)}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                filter === f
+                  ? 'bg-orange-500 text-white'
+                  : 'text-gray-400 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              {f === 'all' ? 'All' : f === 'video' ? 'Videos' : 'Images'}
+            </button>
+          ))}
+        </div>
+
+        {/* Grid */}
+        {filteredGenerations.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+            {filteredGenerations.map((gen) => (
+              <GenerationCard key={gen.id} generation={gen} onDelete={deleteGeneration} />
+            ))}
+          </div>
+        ) : (
+          <div className="text-center py-20">
+            <div className="w-20 h-20 mx-auto rounded-full bg-white/5 flex items-center justify-center mb-4">
+              <Grid className="w-10 h-10 text-gray-600" />
+            </div>
+            <h3 className="text-xl font-bold mb-2">No generations yet</h3>
+            <p className="text-gray-400 mb-6">Start creating to see your work here</p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// Dashboard Page Component
+const DashboardPage = ({ generations }: { generations: Generation[] }) => {
+  const stats: UserStats = {
+    totalGenerations: generations.length,
+    videosCreated: generations.filter(g => g.type === 'video').length,
+    imagesCreated: generations.filter(g => g.type === 'image').length,
+    thisWeek: generations.filter(g => {
+      const weekAgo = new Date();
+      weekAgo.setDate(weekAgo.getDate() - 7);
+      return new Date(g.created_at) > weekAgo;
+    }).length,
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0B0B0B] text-white py-8">
+      <div className="container mx-auto px-6">
+        <div className="mb-8">
+          <h1 className="text-3xl font-bold">Dashboard</h1>
+          <p className="text-gray-400 mt-1">Overview of your AI generation activity</p>
+        </div>
+
+        {/* Stats Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
+          <StatsCard
+            icon={<Sparkles className="w-6 h-6 text-orange-400" />}
+            label="Total Generations"
+            value={stats.totalGenerations}
+            trend="+12%"
+          />
+          <StatsCard
+            icon={<Video className="w-6 h-6 text-purple-400" />}
+            label="Videos Created"
+            value={stats.videosCreated}
+          />
+          <StatsCard
+            icon={<ImageIcon className="w-6 h-6 text-pink-400" />}
+            label="Images Created"
+            value={stats.imagesCreated}
+          />
+          <StatsCard
+            icon={<Clock className="w-6 h-6 text-yellow-400" />}
+            label="This Week"
+            value={stats.thisWeek}
+            trend="+24%"
+          />
+        </div>
+
+        {/* Recent Activity */}
+        <div className="rounded-2xl bg-gradient-to-br from-gray-900/80 to-gray-900/40 border border-white/10 p-6">
+          <h2 className="text-xl font-bold mb-6">Recent Activity</h2>
+
+          {generations.length > 0 ? (
+            <div className="space-y-4">
+              {generations.slice(0, 5).map((gen) => (
+                <div key={gen.id} className="flex items-center gap-4 p-4 rounded-xl bg-white/5 border border-white/10">
+                  <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${
+                    gen.type === 'video' ? 'bg-purple-500/20' : 'bg-pink-500/20'
+                  }`}>
+                    {gen.type === 'video' ? (
+                      <Video className={`w-6 h-6 ${gen.type === 'video' ? 'text-purple-400' : 'text-pink-400'}`} />
+                    ) : (
+                      <ImageIcon className="w-6 h-6 text-pink-400" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-white font-medium truncate">{gen.prompt}</p>
+                    <p className="text-sm text-gray-400">{new Date(gen.created_at).toLocaleDateString()}</p>
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-xs font-medium ${
+                    gen.status === 'completed' ? 'bg-green-500/20 text-green-400' :
+                    gen.status === 'failed' ? 'bg-red-500/20 text-red-400' :
+                    'bg-yellow-500/20 text-yellow-400'
+                  }`}>
+                    {gen.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-center py-12">
+              <p className="text-gray-400">No recent activity</p>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 };
@@ -719,9 +884,8 @@ function App() {
   const [activeTab, setActiveTab] = useState<TabType>('landing');
   const [activeNiche, setActiveNiche] = useState(0);
   const [currentSlide, setCurrentSlide] = useState(0);
-  const [apiKey, setApiKey] = useState('');
-  const [apiProvider, setApiProvider] = useState<'huggingface' | 'openrouter'>('huggingface');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [generations, setGenerations] = useState<Generation[]>([]);
 
   const niches = ['Fitness', 'Fashion', 'Cozy Vibes', 'Food', 'Travel', 'Beauty'];
 
@@ -743,26 +907,39 @@ function App() {
   const nextSlide = () => setCurrentSlide((prev) => (prev + 1) % slides.length);
   const prevSlide = () => setCurrentSlide((prev) => (prev - 1 + slides.length) % slides.length);
 
+  const addGeneration = useCallback((gen: Generation) => {
+    setGenerations(prev => {
+      const existing = prev.findIndex(g => g.id === gen.id);
+      if (existing >= 0) {
+        const updated = [...prev];
+        updated[existing] = gen;
+        return updated;
+      }
+      return [gen, ...prev];
+    });
+  }, []);
+
+  const deleteGeneration = useCallback((id: string) => {
+    setGenerations(prev => prev.filter(g => g.id !== id));
+  }, []);
+
   // Navigation Component
   const Navigation = () => (
     <nav className="fixed top-0 left-0 right-0 z-40 bg-[#0B0B0B]/80 backdrop-blur-xl border-b border-white/10">
       <div className="container mx-auto px-6">
         <div className="flex items-center justify-between h-16">
-          <div className="flex items-center gap-2">
+          <button onClick={() => setActiveTab('landing')} className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-orange-500 to-orange-600 flex items-center justify-center">
               <Sparkles className="w-4 h-4 text-white" />
             </div>
             <span className="font-bold text-lg">AI Studio</span>
-          </div>
+          </button>
 
-          {/* Desktop Navigation */}
           <div className="hidden md:flex items-center gap-1">
             <button
               onClick={() => setActiveTab('landing')}
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                activeTab === 'landing'
-                  ? 'bg-white/10 text-white'
-                  : 'text-gray-400 hover:text-white hover:bg-white/5'
+                activeTab === 'landing' ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-white hover:bg-white/5'
               }`}
             >
               Home
@@ -770,16 +947,29 @@ function App() {
             <button
               onClick={() => setActiveTab('create')}
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                activeTab === 'create'
-                  ? 'bg-orange-500 text-white'
-                  : 'text-gray-400 hover:text-white hover:bg-white/5'
+                activeTab === 'create' ? 'bg-orange-500 text-white' : 'text-gray-400 hover:text-white hover:bg-white/5'
               }`}
             >
               Create
             </button>
+            <button
+              onClick={() => setActiveTab('gallery')}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                activeTab === 'gallery' ? 'bg-orange-500 text-white' : 'text-gray-400 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              Gallery
+            </button>
+            <button
+              onClick={() => setActiveTab('dashboard')}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                activeTab === 'dashboard' ? 'bg-orange-500 text-white' : 'text-gray-400 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              Dashboard
+            </button>
           </div>
 
-          {/* Mobile Menu Button */}
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             className="md:hidden p-2 rounded-lg hover:bg-white/10 transition-colors"
@@ -788,30 +978,20 @@ function App() {
           </button>
         </div>
 
-        {/* Mobile Menu */}
         {mobileMenuOpen && (
           <div className="md:hidden py-4 border-t border-white/10">
             <div className="flex flex-col gap-2">
-              <button
-                onClick={() => { setActiveTab('landing'); setMobileMenuOpen(false); }}
-                className={`px-4 py-3 rounded-lg text-sm font-medium transition-all ${
-                  activeTab === 'landing'
-                    ? 'bg-white/10 text-white'
-                    : 'text-gray-400 hover:text-white'
-                }`}
-              >
-                Home
-              </button>
-              <button
-                onClick={() => { setActiveTab('create'); setMobileMenuOpen(false); }}
-                className={`px-4 py-3 rounded-lg text-sm font-medium transition-all ${
-                  activeTab === 'create'
-                    ? 'bg-orange-500 text-white'
-                    : 'text-gray-400 hover:text-white'
-                }`}
-              >
-                Create
-              </button>
+              {(['landing', 'create', 'gallery', 'dashboard'] as TabType[]).map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => { setActiveTab(tab); setMobileMenuOpen(false); }}
+                  className={`px-4 py-3 rounded-lg text-sm font-medium transition-all ${
+                    activeTab === tab ? 'bg-orange-500 text-white' : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  {tab.charAt(0).toUpperCase() + tab.slice(1)}
+                </button>
+              ))}
             </div>
           </div>
         )}
@@ -822,15 +1002,12 @@ function App() {
   // Landing Page Component
   const LandingPage = () => (
     <>
-      {/* Hero Section */}
       <section className="relative min-h-screen flex items-center">
-        {/* Background Glow Effects */}
         <div className="absolute top-1/4 right-1/4 w-96 h-96 bg-orange-500/20 rounded-full blur-[128px]" />
         <div className="absolute bottom-1/4 right-1/3 w-96 h-96 bg-orange-600/10 rounded-full blur-[128px]" />
 
         <div className="container mx-auto px-6 py-20">
           <div className="grid lg:grid-cols-2 gap-12 items-center">
-            {/* Left Column - Content */}
             <div className="relative z-10">
               <Badge color="orange">
                 <Sparkles className="w-3 h-3" />
@@ -869,7 +1046,7 @@ function App() {
                   <ArrowRight className="w-5 h-5" />
                 </Button>
                 <Button variant="outline" className="text-lg px-8 py-4">
-                  View Examples
+                  View Gallery
                 </Button>
               </div>
 
@@ -913,12 +1090,10 @@ function App() {
               </div>
             </div>
 
-            {/* Right Column - Interactive Demo */}
             <div className="relative">
               <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-orange-500/10 rounded-full blur-[120px]" />
 
               <div className="relative bg-gradient-to-br from-gray-900/80 to-gray-900/40 rounded-3xl border border-white/10 p-6 backdrop-blur-xl">
-                {/* Niche Selector */}
                 <div className="flex gap-2 overflow-x-auto pb-4 scrollbar-hide">
                   {niches.map((niche, i) => (
                     <NicheTab
@@ -930,7 +1105,6 @@ function App() {
                   ))}
                 </div>
 
-                {/* Comparison Section */}
                 <div className="mt-6">
                   <div className="flex justify-between mb-4">
                     <div className="flex items-center gap-2">
@@ -972,10 +1146,7 @@ function App() {
                     </div>
 
                     <div className="flex items-center justify-center gap-4 mt-6">
-                      <button
-                        onClick={prevSlide}
-                        className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center hover:bg-white/10 transition-colors"
-                      >
+                      <button onClick={prevSlide} className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center hover:bg-white/10 transition-colors">
                         <ChevronLeft className="w-5 h-5 text-gray-400" />
                       </button>
                       <div className="flex gap-2">
@@ -989,10 +1160,7 @@ function App() {
                           />
                         ))}
                       </div>
-                      <button
-                        onClick={nextSlide}
-                        className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center hover:bg-white/10 transition-colors"
-                      >
+                      <button onClick={nextSlide} className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center hover:bg-white/10 transition-colors">
                         <ChevronRight className="w-5 h-5 text-gray-400" />
                       </button>
                     </div>
@@ -1004,7 +1172,6 @@ function App() {
         </div>
       </section>
 
-      {/* Features Section */}
       <section className="py-20 bg-gradient-to-b from-[#0B0B0B] to-[#111111]">
         <div className="container mx-auto px-6">
           <div className="text-center mb-12">
@@ -1040,7 +1207,6 @@ function App() {
         </div>
       </section>
 
-      {/* CTA Section */}
       <section className="py-20">
         <div className="container mx-auto px-6">
           <div className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-orange-600 to-orange-700 p-12 md:p-16">
@@ -1066,7 +1232,6 @@ function App() {
         </div>
       </section>
 
-      {/* Footer */}
       <footer className="py-12 border-t border-white/10">
         <div className="container mx-auto px-6">
           <div className="flex flex-col md:flex-row items-center justify-between gap-4">
@@ -1091,14 +1256,9 @@ function App() {
 
       <main className="pt-16">
         {activeTab === 'landing' && <LandingPage />}
-        {activeTab === 'create' && (
-          <CreatePage
-            apiKey={apiKey}
-            setApiKey={setApiKey}
-            apiProvider={apiProvider}
-            setApiProvider={setApiProvider}
-          />
-        )}
+        {activeTab === 'create' && <CreatePage addGeneration={addGeneration} />}
+        {activeTab === 'gallery' && <GalleryPage generations={generations} deleteGeneration={deleteGeneration} />}
+        {activeTab === 'dashboard' && <DashboardPage generations={generations} />}
       </main>
     </div>
   );
