@@ -1,7 +1,7 @@
 import type { GenerationRequest } from '../types/index.js';
 
-const HUGGINGFACE_API_KEY = process.env.HUGGINGFACE_API_KEY || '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';
-const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || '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';
+const HUGGINGFACE_API_KEY = process.env.HUGGINGFACE_API_KEY;
+const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
 
 export interface GenerationResult {
   success: boolean;

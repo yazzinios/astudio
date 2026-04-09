@@ -1,8 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import type { GenerationRecord } from '../types/index.js';
 
-const supabaseUrl = process.env.SUPABASE_URL || 'https://iaedzkkysscmzsqccftn.supabase.co';
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || 'sb_secret_sYl1bFRzOC5JGJigURO9iA_2JaiDaD4';
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 export const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
   auth: {
